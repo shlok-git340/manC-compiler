@@ -58,6 +58,7 @@ two subclasses : NumberExpr for number expresssion like 2 or 3.14 and it takes w
                  BinOp for Binary Operations like 2 + 1 , takes left and right expressions and the middle operator
 
 
+next phase is Parser
 
 further we create a parser.py file which will contain our parser class and its method
 with a similar approach we create a parser class for state management, the constuctor initialises the object with the source as tokens list and and a cursor, we just gotta see the list of tokens generated from lexing and where we currently are in that list
@@ -137,6 +138,140 @@ these three just keep passing the controller to each other and build an AST
 at this point a simple calculator parser is ready
 
 
+now we add three more things to make this a parser of an actual language: functions , conditionals, loops
+
+to add support for identifiers , i.e. names for parts of program, like fact, x , func etc
+we add a new token type called Identifier
+then in main lexer loop we add  support for identifier smilar to numbers
+but Identifiers can only start from underscore or letter not number, so x1 is allowed 1x is not
+so if it starts from alphabet or underscore then mark the start and keep incrememnting till we see alphanumeric or underscore
+then final word is the start to current cursor position
+and we simply push it into token list with identifier type
+
+for parsing identifiers , similar to numbers , add a new node in AST named IdentifierExpr which takes token as value and added a new case in parse_primary match, for tokentype Identifier and it simply consumes the token, wraps it in Identifier node and return it
+
+now keywords are same as identifiers they are also names but they are just reserved fr a special usecase in language
+so we add a KEYWORDS table at the top of lexer and before pushing identifier into token list we first check if it is a keyword or not and if it is then we push it with the keyword's own tokentype, we added func, if, else, extern keywords and created their token types too
+
+also added some more operators like colon, comma, less, greater and equal to both token type and single_char_tokens for lexing 
+most of them were handled similar to multiply, add , divide
+comparison equal (==) was tricky
+if we encounter single equal and we process it then it won't be present in any operator table
+so for = we need to check one character further to see if it is starting of a comparison equal
+we add a new helper method called peek which checks a token further at a given offset without consuming it
+then whenever we encounter = we check if self.peek() == '=' and then lex it as TokenType.Equal
+we place this check before single character tokens so that longest sequence first works properly otherwise it'll check a single = first and fail
+
+for the new less, greater and equal operators, we add value as 10 to precedence map in parser since they have lesser priority than add sub, mul, div
+
+and then finally we add support for comments, at top of lexer, after removing blank spaces, any line starting with '#', we increment until we encounter a new line \n char and EOF and skip the comments as a whole
+they do not reach the parser since they provide no meaning to code  
 
 
+now for functions, functions are just another idetifier except they have a ( immediately after the name
+so for working with function calls first
+function call is like : add(a, b) in our language
+it has two parts, callee and arguments
+so we create a new CallExpr node in AST where callee is IdentifierExpr and arguments is list of Expressions(can be anything)
 
+then in the identifier case of parser_primary, we add a check, we create identifier node, but then check the next token, if it is not '(' then it is simply an identifier we can return it but if it has, then it is a function call, and then we consume the ( and create list of arguments and check for them until we reach EOF or )
+append those arguments by parse_expression into list and consume when encounter commas
+
+also we create a new helper function consume_assert which consumes a token and checks whether it is of given TokenType or not because it was a repetetive task and to be used everywhere further so DRY principle 
+
+for conditionals:
+now for if-then-else
+in usual languages like C, if are statements they do not evaluate to anything
+but in our language we are keeping if also as expressions which evaluate to either then branch or else branch
+created IfExpr AST Node with Expressions : condition, then_expr, else_expr which is optional
+and by similar logic to what we've bee doing previously, we create a case for If tokentype and for that, we process the three expressions using parse_expression() where else is optional so it is set to None, if exists then only we parse it and then finally return the If node
+
+
+then we another useful thing which will help in error reporting
+Spans
+span is basically a pair of start and end locations, tokens had location value row and column
+but Expressions can span upto multiple locations 
+span is a dataclass consisting start and end both Location types
+it helps get this kinda error reporting:
+Error: Type mismatch in if expression
+  if n < 2 1 else n * factorial(n - 1)
+  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+update the Expression super class so it requires a span 
+and all child classes are also updated to require it, they simply inherit the constructor from Expression parent using super().__init(span)
+for a Number span is its location
+for binary operation is it left.span.start to right.span.end
+for If branch it is start at if(note it in a variable)
+and end is end of else if else exist otherwise end of then
+for identifiers it is the location if it is not a function call
+if it is a function call then end will be at closing parenthesis )
+
+
+now function declarations
+here things go different since functions aren't values they do not evaluate to anything
+they are just labelled blocks of code which can be called
+when we write func factorial(n) : ..., we're saying here's a piece of code, and its name is factorial
+
+so we need to create a new type of AST node
+Function class is created with span, name as string, parameters as list of tokens and body as Expression or None
+then a new parse_function method in parser
+it does a similar job to function declaration parser
+first it consumes the func keyword and mark it start for span
+then assert and consume function name, (, and then start a while loop to fill the parameters list and consume if comma comes
+and finally consume and assert ) and : and mark colon as end for span
+
+then check if body is present since it is empty for extern functions
+if it exists then parse_expression  and finally return the Function object with Span, name.value, parameters and body
+
+it also took is_extern parameter by default to be true
+
+extern functions have empty body only declaration and they can be called by linking the compiler binaries of other languages where they are defined, with our compiled code
+we can call external C std lib functions like printf, putchard, malloc with it like extern func putchard(71)
+
+
+now finally, we create a top level parser which will create a list of functions from the input source tokens
+this is because it gives a uniform interface to whole program since everything becomes a function
+simply loop through token list and if it is function then add it to list if it is a top level expression then wrap it in an anonymous function with empty paramters list and body as the expression itself
+
+
+ANDDDDD finally compiler frontend is complete....
+
+created a print_expr function for testing in __init__.py which shows the AST structure
+a program in our language like
+    func fib(n) :
+        if n < 2
+            n
+        else
+            fib(n - 1) + fib(n - 2)
+gives result like
+Function: fib
+  Parameters: ['n']
+  Body:
+    IfExpr
+      condition:
+        BinaryOp(<)
+          left:
+            IdentifierExpr(n)
+          right:
+            NumberExpr(2)
+      then:
+        IdentifierExpr(n)
+      else:
+        BinaryOp(+)
+          left:
+            CallExpr
+              callee: fib
+              args:
+                BinaryOp(-)
+                  left:
+                    IdentifierExpr(n)
+                  right:
+                    NumberExpr(1)
+          right:
+            CallExpr
+              callee: fib
+              args:
+                BinaryOp(-)
+                  left:
+                    IdentifierExpr(n)
+                  right:
+                    NumberExpr(2)
