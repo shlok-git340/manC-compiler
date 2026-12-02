@@ -1,40 +1,41 @@
 from manc.lexer import *
 from manc.parser import *
 from manc.abstract import *
+from manc.emitter import *
 
-def print_expr(expr: Expression, indent: int = 0) -> None:
-    """Recursively print the AST structure."""
-    prefix = "  " * indent
-
-    if isinstance(expr, NumberExpr):
-        print(f"{prefix}NumberExpr({expr.value.value})")
-
-    elif isinstance(expr, IdentifierExpr):
-        print(f"{prefix}IdentifierExpr({expr.value.value})")
-
-    elif isinstance(expr, BinaryOp):
-        print(f"{prefix}BinaryOp({expr.op.value})")
-        print(f"{prefix}  left:")
-        print_expr(expr.left, indent + 2)
-        print(f"{prefix}  right:")
-        print_expr(expr.right, indent + 2)
-
-    elif isinstance(expr, CallExpr):
-        print(f"{prefix}CallExpr")
-        print(f"{prefix}  callee: {expr.callee.value.value}")
-        print(f"{prefix}  args:")
-        for arg in expr.arguments:
-            print_expr(arg, indent + 2)
-
-    elif isinstance(expr, IfExpr):
-        print(f"{prefix}IfExpr")
-        print(f"{prefix}  condition:")
-        print_expr(expr.condition, indent + 2)
-        print(f"{prefix}  then:")
-        print_expr(expr.then_expr, indent + 2)
-        if expr.else_expr:
-            print(f"{prefix}  else:")
-            print_expr(expr.else_expr, indent + 2)
+# def print_expr(expr: Expression, indent: int = 0) -> None:
+#     """Recursively print the AST structure."""
+#     prefix = "  " * indent
+#
+#     if isinstance(expr, NumberExpr):
+#         print(f"{prefix}NumberExpr({expr.value.value})")
+#
+#     elif isinstance(expr, IdentifierExpr):
+#         print(f"{prefix}IdentifierExpr({expr.value.value})")
+#
+#     elif isinstance(expr, BinaryOp):
+#         print(f"{prefix}BinaryOp({expr.op.value})")
+#         print(f"{prefix}  left:")
+#         print_expr(expr.left, indent + 2)
+#         print(f"{prefix}  right:")
+#         print_expr(expr.right, indent + 2)
+#
+#     elif isinstance(expr, CallExpr):
+#         print(f"{prefix}CallExpr")
+#         print(f"{prefix}  callee: {expr.callee.value.value}")
+#         print(f"{prefix}  args:")
+#         for arg in expr.arguments:
+#             print_expr(arg, indent + 2)
+#
+#     elif isinstance(expr, IfExpr):
+#         print(f"{prefix}IfExpr")
+#         print(f"{prefix}  condition:")
+#         print_expr(expr.condition, indent + 2)
+#         print(f"{prefix}  then:")
+#         print_expr(expr.then_expr, indent + 2)
+#         if expr.else_expr:
+#             print(f"{prefix}  else:")
+#             print_expr(expr.else_expr, indent + 2)
 
 def main() -> None:
     # source = "(2 + 3) * 4"
@@ -106,34 +107,21 @@ def main() -> None:
     # print(f"Else: {ast.else_expr.op.value}")       # *
 
 
-    source = """
-    # Test the full parser
-    func factorial(n) :
-        if n < 2
-            1
-        else
-            n * factorial(n - 1)
-
-    func fib(n) :
-        if n < 2
-            n
-        else
-            fib(n - 1) + fib(n - 2)
-
-    # Top-level expression
-    extern func putchard(71)
-    factorial(5)
-    """
+    with open("/workspace/shlok/manc/src/manc/factorial.txt", "r") as file:
+        source = file.read()
 
     lexer = Lexer(source)
     tokens = lexer.lex()
     parser = Parser(tokens)
     functions = parser.parse()
+    emitter = Emitter()
+    emitter.emit_program(functions)
+    print(emitter.get_output())
 
-    print("\nParsed functions:")
-    for func in functions:
-        print(f"\nFunction: {func.name}")
-        print(f"  Parameters: {[p.value for p in func.parameters]}")
-        if func.body:
-            print(f"  Body:")
-            print_expr(func.body, indent=2)
+    # print("\nParsed functions:")
+    # for func in functions:
+    #     print(f"\nFunction: {func.name}")
+    #     print(f"  Parameters: {[p.value for p in func.parameters]}")
+    #     if func.body:
+    #         print(f"  Body:")
+    #         print_expr(func.body, indent=2)

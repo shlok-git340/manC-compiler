@@ -275,3 +275,145 @@ Function: fib
                     IdentifierExpr(n)
                   right:
                     NumberExpr(2)
+
+
+                
+now until this point we have created a compiler which can create a tree which can represent a language that is turing complete
+whihch means it can compute anything which is computable
+this is becuase it contains: conditionals -> branching of code via conditions
+                             recursion -> functions which can call themself and repeat computation
+
+turing completeness is a theoretical concept whihc assumes you have infinite memory and unbounded time
+practically RAM is finite 
+
+WHat is currently missing from the compiler:
+Mutable variables, once a variable is declared it cannot be changes, but it can be implemented in future using environment maintenace in which i'll try to associate avariable with a scope using hashmap connected to outer scope via linkedlists
+
+due to no mutable variables, loops are also of no use
+
+Data structures, we only have numbers no strings , lists, enums etc
+MOre operators will also be added in future simply by updating lexer and parser
+Type checking system
+multiple return values
+first-class functions
+error handling
+modules
+
+now next phase:
+target code generation
+we will walk the AST tree and for each node we will generate x86-64 assembly code
+
+in our AST we have wrapped each part of source code into functions
+but CPU does not know what function is, it can only execute instructions one by one in a language it understands
+
+function is made using two parts:
+Jumps : 'call' jumps to function code and 'ret' jumps back to return address
+Stack frame : each function gets its own chunk of memory to wrok with
+
+
+code generation (x86-64 assembly)
+
+this phase takes the AST and turns it into assembly that gcc can assemble and link into a real executable
+the approach is to walk the tree and emit assembly for each node
+
+I am targeting x86-64 linux with the System V AMD64 calling convention
+the reason is that it passes the first 6 integer arguments in registers (rdi, rsi, rdx, rcx, r8, r9) and the rest on the stack
+so the code generator has to handle both cases, which shows how real calling conventions work
+
+the stack
+it grows downward, so push decreases rsp and pop increases it
+rsp points to the top of the stack, rbp points to a fixed spot in the current function's frame
+push %rax = subtract 8 from rsp, then store rax there
+pop %rax = load from rsp into rax, then add 8
+
+stack frame layout
+above rbp (positive offsets): saved rbp at [rbp], return address at [rbp+8], overflow arguments (7th onwards) from [rbp+16]
+below rbp (negative offsets): my own stuff, the homed parameters at [rbp-8], [rbp-16] and so on
+so argument 7 lives at rbp+16 because +0 is the saved rbp and +8 is the return address
+
+homing
+registers are scarce and evaluating an expression can overwrite the register holding a parameter
+so at the start of every function I save the register parameters onto the stack, which gives each one a fixed home I can always reload from
+this is what compilers do with no optimization, it is slower but much simpler
+
+prologue and epilogue
+prologue: push %rbp, mov %rsp,%rbp, sub $48,%rsp, then mov each of rdi..r9 into its slot
+epilogue: mov %rbp,%rsp, pop %rbp, ret
+the epilogue is the mirror of the prologue, restoring rsp from rbp throws away the whole frame
+
+the Emitter class
+output is a list of assembly lines, label_counter makes unique labels for jumps, params maps a parameter name to its stack offset
+emit adds a line, emit_label adds a label, new_label gives .else0, .endif0 and so on
+
+emit_function
+skip functions with no body (extern declarations)
+param i < 6 gets offset -8*(i+1), param i >= 6 gets 16 + (i-6)*8
+stack space is always 48 for now, rounded to keep 16 byte alignment which the ABI needs
+
+expressions
+one rule for everything: after evaluating any expression the result is in rax
+this is called the single accumulator model, it does more memory traffic than needed but it is simple and correct
+emit_expression just checks the node type and calls emit_number, emit_identifier, emit_binary_op, emit_call or emit_if
+
+number: mov $value, %rax ($ means immediate value in AT&T syntax)
+identifier: look up the offset in params and mov offset(%rbp), %rax
+
+binary operations
+problem: I only have one accumulator, so evaluating the right side would overwrite the left
+fix: evaluate left, push it, evaluate right, move it to rbx, pop left back into rax
+then rax = left and rbx = right and I can do add, sub or imul
+precedence needs no extra work here because the AST already has it, 2 + 3 * 4 is Add(2, Mul(3,4)) so the multiplication gets evaluated recursively as the right side
+the nested push/pop pairs handle any depth
+
+division is awkward: idiv divides the 128 bit value in rdx:rax, so cqo first sign extends rax into rdx
+
+comparisons
+cmp %rbx,%rax sets the flags for rax - rbx (AT&T has the operands backwards compared to what I expected)
+then setl / setg / sete sets only the low byte al, and movzbl %al,%eax zero extends it
+writing to eax also clears the upper 32 bits of rax on x86-64, so the result is a clean 0 or 1
+
+if expressions
+evaluate the condition, cmp $0,%rax, je to the else label
+then branch, jmp to the end label
+else branch (or mov $0,%rax if there is no else), then the end label
+both branches leave their result in rax so after the end label I don't need to know which one ran
+
+function calls
+need to: evaluate the arguments, put the first 6 in registers, push the rest, keep the stack 16 byte aligned, call, clean up
+evaluating one argument can clobber the register of an earlier one, so I evaluate every argument first, push it, and then pop into the right registers
+register arguments are evaluated in reverse so that popping gives rdi first
+overflow arguments are pushed in reverse so the 7th ends up on top (lowest address)
+if the number of stack arguments is odd I subtract 8 from rsp first for alignment, and add it back after the call
+
+entry point
+if the user didn't write main, I generate one that calls the last anonymous function (the last top level expression) and returns its value
+
+testing
+python emitter.py > factorial.s
+gcc -o factorial factorial.s
+./factorial
+echo $?
+factorial(5) gives 120
+sum8(1..8) tests the overflow parameters and gives 36
+recursion needed no special code, every call gets its own stack frame with its own homed n, so the outer n is still there when the inner call returns
+
+how the result is read
+the compiler has no printing yet, so the only way to see a result is the exit code
+main returns whatever is in rax and the shell stores it in $?
+echo $? prints the exit status of the last command that ran, so it has to be read right after ./factorial, running anything else overwrites it
+exit codes only go from 0 to 255 (anything bigger wraps modulo 256), so factorial(6) = 720 would show up as 208
+
+bug I hit while testing: got 126 instead of 120
+126 is not a value from my program, it is the shell's own exit code for "found the file but couldn't execute it"
+running ./factorial gave "Exec format error" and file said "ELF 64-bit LSB relocatable"
+relocatable means it is an object file, assembled but never linked, so the kernel can't run it
+the cause was building with the assembler only (gcc -c or as) instead of gcc -o factorial factorial.s which assembles and links in one go
+lesson: after building, run file on the output and check it says executable or pie executable, not relocatable, and remember echo $? can show the shell's errors and not only the program's result
+
+known problems to fix later
+rbx is a callee-saved register in System V, but my binary op code uses it as scratch without saving it
+it works for now, but it can break things once I call C functions, so I should switch to a scratch register that is free to clobber (like r10) 
+stack alignment: a pending push %rax from an enclosing binary op leaves rsp misaligned at the call, and my padding only accounts for overflow arguments
+doesn't matter for pure integer code, but functions like printf will crash on it, so it has to be fixed when I add extern calls
+the frame is always 48 bytes even for functions with one parameter
+and the code is not optimized at all, lots of extra push and pop, the goal here was correct first
